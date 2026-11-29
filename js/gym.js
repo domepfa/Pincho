@@ -40,71 +40,13 @@ function renderLogBuilderPanel() {
   } else if (logMode === 'flow') {
     renderFlowBuilderPanel(holder);
   } else if (logMode === 'freestyle') {
-    // Warm-up ist keine eigene Kategorie mehr, sondern eine zeitbasierte
-    // Pseudo-Übung innerhalb von Freestyle (siehe exerciseIsHold in data.js)
-    // — landet dadurch automatisch in derselben Session/demselben
-    // Verlaufseintrag wie die Übungen danach, statt in einem eigenen.
-    // Während eines Trainings ist die lange Übungsliste eingeklappt (CSS: body.training-locked), damit die
-    // aktive Übung oben steht; "+ Übung" (Leiste oder Knopf hier) klappt sie auf, nach der Wahl wieder zu
+    // Freestyle als Setlist (Warm-up → Übungen → Cooldown → Beenden, siehe fsSetlistHtml in renderFsPanel).
+    // Neue Übungen kommen über die grosse Auswahl (openFsChooser); unter der Setlist nur die aktive Übung.
+    // Warm-up/Cooldown sind zeitbasierte Pseudo-Übungen (exerciseIsHold) und landen im selben Verlaufseintrag.
     holder.innerHTML = `
-      <button type="button" class="btn ghost small fs-picker-toggle" id="fs-picker-toggle">+ Übung hinzufügen</button>
-      <div class="fs-picker-field" id="fs-picker-field">
-        <div class="field-row" id="fs-pseudo-row" style="margin-bottom:12px;"></div>
-        <div class="field">
-          <label>Übung</label>
-          <div id="fs-exercise-grid"></div>
-        </div>
-      </div>
       <div id="fs-panel"></div>
       <div id="fs-discard-holder"></div>
     `;
-    const addPseudoExercise = (exerciseId) => {
-      freestyleBuilder.exercises.push({ exerciseId, sets: [] });
-      freestyleBuilder.activeIndex = freestyleBuilder.exercises.length - 1;
-      fsPhase = 'idle';
-      stopFsRestTimer();
-      stopFsWorkTimer();
-      renderLogBuilderPanel();
-    };
-    // Warm-up/Cooldown-Knöpfe nur, solange die Pseudo-Übung nicht in der Liste steht – nach jedem Entfernen neu zeichnen
-    const renderPseudoRow = () => {
-      const row = document.getElementById('fs-pseudo-row');
-      if (!row) return;
-      const has = (id) => freestyleBuilder.exercises.some((g) => g.exerciseId === id);
-      row.innerHTML = `
-        ${has('warmup_general') ? '' : '<button type="button" class="btn ghost small" id="fs-add-warmup" style="flex:1;">Warm-up hinzufügen</button>'}
-        ${has('cooldown_general') ? '' : '<button type="button" class="btn ghost small" id="fs-add-cooldown" style="flex:1;">Cooldown hinzufügen</button>'}`;
-      row.hidden = !row.children.length;
-      const addWarmupBtn = document.getElementById('fs-add-warmup');
-      if (addWarmupBtn) addWarmupBtn.onclick = () => addPseudoExercise('warmup_general');
-      const addCooldownBtn = document.getElementById('fs-add-cooldown');
-      if (addCooldownBtn) addCooldownBtn.onclick = () => addPseudoExercise('cooldown_general');
-    };
-    renderPseudoRow();
-    document.getElementById('fs-picker-toggle').onclick = openFsPicker;
-    wireExercisePickerGrid('fs-exercise-grid', EXERCISE_LIBRARY, freestyleBuilder.pickerExerciseId, (id) => {
-      freestyleBuilder.pickerExerciseId = id;
-      // Nur angetippt, aber noch kein Satz gemacht: beim Wechsel zu einer anderen Übung wieder entfernen,
-      // statt als leere Übung unten stehen zu bleiben
-      const keep = (g) => g.exerciseId === id || (g.sets && g.sets.length) || (g.note && g.note.trim());
-      if (freestyleBuilder.exercises.some((g) => !keep(g))) {
-        const activeId = freestyleBuilder.exercises[freestyleBuilder.activeIndex]?.exerciseId;
-        freestyleBuilder.exercises = freestyleBuilder.exercises.filter(keep);
-        freestyleBuilder.activeIndex = freestyleBuilder.exercises.findIndex((g) => g.exerciseId === activeId);
-        renderPseudoRow(); // z. B. nur angetippter Cooldown wieder weg → Knopf wieder anbieten
-      }
-      let idx = freestyleBuilder.exercises.findIndex((g) => g.exerciseId === id);
-      if (idx === -1) {
-        freestyleBuilder.exercises.push({ exerciseId: id, sets: [] });
-        idx = freestyleBuilder.exercises.length - 1;
-      }
-      closeFsPicker();
-      if (idx === freestyleBuilder.activeIndex) { renderFsPanel(); }
-      else activateFsGroup(freestyleBuilder, idx);
-      // Zur aktiven Übung scrollen statt zu einer festen Stelle — das
-      // Eingabefeld steht jetzt direkt bei ihr, nicht mehr fest oben.
-      document.getElementById(`fs-group-${idx}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }, null, true, { dice: true, excludeIds: () => freestyleBuilder.exercises.filter((g) => g.sets && g.sets.length).map((g) => g.exerciseId) });
     renderFsPanel();
   } else if (logMode === 'execute') {
     holder.innerHTML = `
@@ -448,20 +390,91 @@ function findNextUnfinishedExerciseIndex(builder, fromIndex) {
    Übungswechsel hinweg WEITERLAUFEN (die Erholung pausiert ja nicht, nur
    weil man sich eine andere Übung anschaut) — erst ein bewusstes "Start"
    für die neue Übung beendet sie dann wirklich. */
-// Übungsliste aufklappen und hinscrollen — Topbar-Höhe abziehen, sonst läge der obere Teil darunter
+// Warm-up/Cooldown hinzufügen und gleich aktiv machen
+function fsAddPseudo(exerciseId) {
+  freestyleBuilder.exercises.push({ exerciseId, sets: [] });
+  freestyleBuilder.activeIndex = freestyleBuilder.exercises.length - 1;
+  fsPhase = 'idle';
+  stopFsRestTimer();
+  stopFsWorkTimer();
+  renderFsPanel();
+}
+// Übung aus der Auswahl übernehmen. Nur angetippte Übungen ohne Satz fallen dabei wieder weg,
+// statt als leere Übung in der Setlist stehen zu bleiben.
+function fsPickExercise(id) {
+  const b = freestyleBuilder;
+  b.pickerExerciseId = id;
+  const keep = (g) => g.exerciseId === id || (g.sets && g.sets.length) || (g.note && g.note.trim());
+  if (b.exercises.some((g) => !keep(g))) {
+    const activeId = b.exercises[b.activeIndex]?.exerciseId;
+    b.exercises = b.exercises.filter(keep);
+    b.activeIndex = b.exercises.findIndex((g) => g.exerciseId === activeId);
+  }
+  let idx = b.exercises.findIndex((g) => g.exerciseId === id);
+  if (idx === -1) { b.exercises.push({ exerciseId: id, sets: [] }); idx = b.exercises.length - 1; }
+  closeFsPicker();
+  if (idx === b.activeIndex) renderFsPanel(); else activateFsGroup(b, idx);
+  document.getElementById('fs-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+const FS_CAT_LABEL = { push: 'Drücken', zug: 'Ziehen', beine: 'Beine', rumpf: 'Rumpf', arm: 'Arme', antagonist: 'Ausgleich', mobility: 'Mobilität', agility: 'Beweglichkeit', yoga: 'Yoga', pilates: 'Pilates' };
+/* Vorschläge für die nächste Übung: zuletzt trainierte Übungen, die heute noch fehlen; zuerst solche aus einem
+   Bereich (Drücken, Ziehen, Beine …), der heute noch nicht dran war */
+function fsSuggestions(limit = 6) {
+  const b = freestyleBuilder;
+  const today = new Set(b.exercises.map((g) => g.exerciseId));
+  const cat = (id) => EXERCISE_LIBRARY.find((e) => e.id === id)?.category;
+  const todayCats = new Set(b.exercises.filter((g) => g.sets.length).map((g) => cat(g.exerciseId)));
+  const seen = new Map();
+  (state.logs || []).forEach((e) => (e.exercises || []).forEach((ex) => {
+    const id = ex.exerciseId;
+    if (id === 'warmup_general' || id === 'cooldown_general' || today.has(id) || seen.has(id) || !cat(id)) return;
+    if (!Array.isArray(ex.sets) || !ex.sets.length) return;
+    seen.set(id, e.date);
+  }));
+  const list = [...seen].map(([id, date]) => ({ id, date, open: todayCats.size > 0 && !todayCats.has(cat(id)) }));
+  list.sort((x, y) => (y.open - x.open));
+  return list.slice(0, limit).map((x) => ({ ...x, reason: x.open ? `${FS_CAT_LABEL[cat(x.id)] || cat(x.id)} noch offen` : `zuletzt ${fmtShortDate(x.date)}` }));
+}
+/* Grosse Auswahl der nächsten Übung (Vollbild): Vorschläge als Kacheln, darunter "Andere Übung suchen" mit der
+   bekannten Auswahl (Suche, Körperkarte). Ohne Verlauf gleich die Suche. */
+function openFsChooser() {
+  if (document.getElementById('fs-chooser')) return;
+  const sugs = fsSuggestions();
+  const first = !freestyleBuilder.exercises.some((g) => g.exerciseId !== 'warmup_general' && g.exerciseId !== 'cooldown_general');
+  const el = document.createElement('div');
+  el.id = 'fs-chooser';
+  el.className = 'info-sheet-backdrop';
+  el.innerHTML = `
+    <div class="info-sheet-card fs-chooser-card">
+      <div class="fs-finish-head"><h3>${first ? 'Womit startest du?' : 'Was machst du als Nächstes?'}</h3><button type="button" class="info-sheet-close" id="fs-chooser-close" aria-label="Schliessen">✕</button></div>
+      ${sugs.length ? `<div class="fs-chooser-tiles">${sugs.map((x) => {
+        const last = lastValueForExercise(x.id);
+        const lastTxt = last && last.reps !== '' && last.reps != null ? fsFmtSet(last, setUnitSuffix(x.id, last) === 's') : '';
+        return `<button type="button" class="fs-chooser-tile ${x.open ? 'open' : ''}" data-choose="${esc(x.id)}"><b>${esc(exerciseName(x.id))}</b><small>${esc(x.reason)}</small>${lastTxt ? `<span>letztes Mal ${esc(lastTxt)}</span>` : ''}</button>`;
+      }).join('')}</div>` : ''}
+      <button type="button" class="btn ghost" id="fs-chooser-search" ${sugs.length ? '' : 'hidden'}>Andere Übung suchen</button>
+      <div id="fs-chooser-grid-wrap" ${sugs.length ? 'hidden' : ''}><div id="fs-exercise-grid"></div></div>
+    </div>`;
+  document.body.appendChild(el);
+  el.addEventListener('click', (e) => { if (e.target === el) closeFsPicker(); });
+  document.getElementById('fs-chooser-close').onclick = closeFsPicker;
+  el.querySelectorAll('[data-choose]').forEach((t) => { t.onclick = () => fsPickExercise(t.dataset.choose); });
+  const wireGrid = () => wireExercisePickerGrid('fs-exercise-grid', EXERCISE_LIBRARY, freestyleBuilder.pickerExerciseId, fsPickExercise, null, true,
+    { dice: true, excludeIds: () => freestyleBuilder.exercises.filter((g) => g.sets && g.sets.length).map((g) => g.exerciseId) });
+  document.getElementById('fs-chooser-search').onclick = (e) => {
+    e.currentTarget.hidden = true;
+    document.getElementById('fs-chooser-grid-wrap').hidden = false;
+    wireGrid();
+  };
+  if (!sugs.length) wireGrid();
+}
+// "+ Übung" (Leiste, Pause, Ruhemodus): im Freestyle die grosse Auswahl, im Plan zur Übungsliste
 function openFsPicker() {
-  const field = document.getElementById('fs-picker-field');
-  const toggle = document.getElementById('fs-picker-toggle');
-  if (!field) return;
-  field.classList.add('open');
-  if (toggle) toggle.classList.add('open');
-  const topbarH = document.querySelector('.topbar')?.getBoundingClientRect().height || 0;
-  const targetTop = field.getBoundingClientRect().top + window.scrollY - topbarH - 8;
-  window.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' });
+  if (logMode === 'freestyle') { openFsChooser(); return; }
+  document.getElementById('fs-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 function closeFsPicker() {
-  document.getElementById('fs-picker-field')?.classList.remove('open');
-  document.getElementById('fs-picker-toggle')?.classList.remove('open');
+  document.getElementById('fs-chooser')?.remove();
 }
 function activateFsGroup(builder, idx) {
   builder.activeIndex = idx;
@@ -776,6 +789,41 @@ function renderFsRestScreen(builder) {
   updateFsRestTimerUI();
 }
 
+/* ---------- Freestyle-Setlist ----------
+   Ablauf als Liste: Warm-up, Übungen in der Reihenfolge, "+ Nächste Übung", Cooldown, Beenden.
+   Erledigte Übungen als kurze Zeile, die aktive hervorgehoben; Antippen macht eine Übung aktiv. */
+function fsSetsShort(g) {
+  if (!g.sets.length) return '';
+  const isT = (st) => (st.unit || 'reps') === 'time';
+  const ws = g.sets.map((st) => (st.weight !== '' && st.weight != null ? String(st.weight).replace('.', ',') : ''));
+  const sameW = ws.every((w) => w === ws[0]);
+  const reps = g.sets.map((st) => `${st.reps}${isT(st) ? ' s' : ''}`);
+  if (sameW) return `${ws[0] ? ws[0] + ' kg × ' : ''}${reps.join(' · ')}`;
+  return g.sets.map((st, i) => `${ws[i] ? ws[i] + '×' : ''}${reps[i]}`).join(' · ');
+}
+function fsSetlistHtml(b) {
+  const isPseudo = (id) => id === 'warmup_general' || id === 'cooldown_general';
+  const idx = b.exercises.map((g, gi) => gi);
+  const warm = idx.find((gi) => b.exercises[gi].exerciseId === 'warmup_general');
+  const cool = idx.find((gi) => b.exercises[gi].exerciseId === 'cooldown_general');
+  const main = idx.filter((gi) => !isPseudo(b.exercises[gi].exerciseId));
+  const anySets = b.exercises.some((g) => g.sets.length);
+  const row = (gi, n) => {
+    const g = b.exercises[gi], now = gi === b.activeIndex, done = !now && g.sets.length;
+    const st = now ? (fsPhase === 'working' ? 'läuft' : fsPhase === 'resting' ? 'Pause' : 'jetzt') : g.sets.length ? `✓ ${g.sets.length}` : '';
+    const sub = fsSetsShort(g) || (now ? 'noch keine Sätze' : 'angetippt');
+    return `<button type="button" class="fs-sl-row ${now ? 'now' : ''} ${done ? 'done' : ''}" data-activate="${gi}">
+      <span class="fs-sl-n">${n}</span><span class="fs-sl-main"><b>${g.superset ? `<span class="ss-badge">${supersetLabel(b.exercises, gi)}</span>` : ''}${esc(exerciseName(g.exerciseId))}</b><small>${esc(sub)}</small></span><span class="fs-sl-st">${st}</span></button>`;
+  };
+  const addRow = (attr, n, title, sub) => `<button type="button" class="fs-sl-row add" ${attr}><span class="fs-sl-n">${n}</span><span class="fs-sl-main"><b>${title}</b>${sub ? `<small>${sub}</small>` : ''}</span><span class="fs-sl-st"></span></button>`;
+  return `<div class="fs-setlist" aria-label="Ablauf des Trainings">
+    ${warm != null ? row(warm, '↑') : (!anySets ? addRow('data-sl-add="warmup_general"', '↑', 'Warm-up', 'optional, mit Zeit') : '')}
+    ${main.map((gi, k) => row(gi, k + 1)).join('')}
+    ${addRow('data-sl-next', '+', main.length ? 'Nächste Übung' : 'Erste Übung wählen', 'Vorschläge und Suche')}
+    ${cool != null ? row(cool, '↓') : (main.length ? addRow('data-sl-add="cooldown_general"', '↓', 'Cooldown', 'optional, mit Zeit') : '')}
+    ${anySets ? addRow('data-sl-finish', '✓', 'Beenden', 'Zusammenfassung und speichern') : ''}
+  </div>`;
+}
 function renderFsPanel() {
   const holder = document.getElementById('fs-panel');
   if (!holder) return;
@@ -785,7 +833,12 @@ function renderFsPanel() {
 
   if (!builder.exercises.length) {
     hideFsDock();
-    holder.innerHTML = '<p class="login-hint">Übung wählen und "+ Übung" antippen, um Sätze zu erfassen.</p>';
+    // Freestyle vor dem Start: nur die Setlist (Warm-up oder erste Übung wählen)
+    if (logMode === 'freestyle') {
+      holder.innerHTML = `<p class="fs-sl-intro">Dein Ablauf: Warm-up, Übungen, Cooldown, Beenden.</p>${fsSetlistHtml(builder)}`;
+      holder.querySelectorAll('[data-sl-add]').forEach((el) => { el.onclick = () => fsAddPseudo(el.dataset.slAdd); });
+      holder.querySelectorAll('[data-sl-next]').forEach((el) => { el.onclick = openFsChooser; });
+    } else holder.innerHTML = '<p class="login-hint">Übung wählen und "+ Übung" antippen, um Sätze zu erfassen.</p>';
     return;
   }
 
@@ -896,11 +949,17 @@ function renderFsPanel() {
   const orderedExercises = builder.exercises.map((g, gi) => ({ g, gi }));
   if (!isExecute) orderedExercises.reverse();
   // Freestyle: begonnene Übungen als Reiter oben, ein Tipp wechselt (für Supersätze ohne Suchen)
-  const tabsHtml = !isExecute && builder.exercises.length > 1 ? `
-    <div class="fs-tabs">${builder.exercises.map((g, gi) => `<button type="button" class="chip ${gi === builder.activeIndex ? 'active' : ''} ${g.superset ? 'ss' : ''}" data-activate="${gi}">${g.superset ? `<span class="ss-dot"></span>` : ''}${esc(exerciseName(g.exerciseId))}</button>`).join('')}</div>` : '';
+  // Freestyle: Setlist statt Reiter, darunter nur die aktive Übung (bei einem Supersatz alle der Runde)
+  const tabsHtml = !isExecute ? fsSetlistHtml(builder) : '';
+  if (!isExecute) {
+    const shown = new Set(supersetMembers(builder.exercises, builder.activeIndex));
+    for (let k = orderedExercises.length - 1; k >= 0; k--) if (!shown.has(orderedExercises[k].gi)) orderedExercises.splice(k, 1);
+  }
   const fsLinkHtml = (gi) => {
     if (isExecute || gi < 1) return '';
     const prev = builder.exercises[gi - 1], cur = builder.exercises[gi];
+    // kein Supersatz mit Warm-up oder Cooldown
+    if ([prev, cur].some((g) => g.exerciseId === 'warmup_general' || g.exerciseId === 'cooldown_general')) return '';
     const linked = cur.superset && cur.superset === prev.superset;
     return `<button type="button" class="ss-link ${linked ? 'linked' : ''}" data-fs-ss="${gi}">${linked ? 'Supersatz lösen' : `＋ Mit ${esc(exerciseName(prev.exerciseId))} als Supersatz verbinden`}</button>`;
   };
@@ -1092,6 +1151,9 @@ function renderFsPanel() {
   wireDockSwipeUp(dock, () => { if (fsPhase === 'resting') { fsRestHidden = false; renderFsRestScreen(activeSetBuilder()); } });
   renderFsRestScreen(builder);
 
+  holder.querySelectorAll('[data-sl-add]').forEach((el) => { el.onclick = () => fsAddPseudo(el.dataset.slAdd); });
+  holder.querySelectorAll('[data-sl-next]').forEach((el) => { el.onclick = openFsChooser; });
+  holder.querySelectorAll('[data-sl-finish]').forEach((el) => { el.onclick = openFsFinishScreen; });
   holder.querySelectorAll('[data-activate]').forEach((el) => {
     el.onclick = () => {
       const idx = Number(el.dataset.activate);

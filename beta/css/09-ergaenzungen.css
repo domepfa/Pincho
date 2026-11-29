@@ -279,9 +279,6 @@ button.watch-block { display: block; width: 100%; text-align: left; background: 
 .fs-step { flex: 0 0 34px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface-2); color: var(--ink); font: 700 22px/1 'Barlow', sans-serif; cursor: pointer; touch-action: manipulation; }
 .fs-step:active { background: rgba(var(--accent-rgb), .2); }
 /* Während eines Trainings: Übungsliste eingeklappt, Verlauf ausgeblendet */
-#fs-picker-toggle { display: none; }
-body.training-locked #fs-picker-toggle:not(.open) { display: block; width: 100%; margin-bottom: 12px; }
-body.training-locked .fs-picker-field:not(.open) { display: none; }
 body.training-locked .log-history-sec { display: none; }
 /* Beenden-Fenster: Fortschritt */
 .fs-finish-prog { margin: 4px 0 12px; display: grid; gap: 4px; }
@@ -307,3 +304,27 @@ body.training-locked .log-history-sec { display: none; }
 #dim-overlay .dim-sub:empty { display: none; }
 /* Ruhemodus: Gesamtzeit des Trainings oben */
 #dim-overlay .dim-total { position: absolute; top: calc(28px + var(--safe-top, 0px)); font-size: 18px; color: #6b7480; letter-spacing: .04em; }
+/* Freestyle-Setlist: Ablauf als Liste, aktive Übung hervorgehoben, Hinzufügen gestrichelt */
+.fs-setlist { display: grid; gap: 6px; margin-bottom: 14px; }
+.fs-sl-row { display: grid; grid-template-columns: 28px 1fr auto; gap: 10px; align-items: center; width: 100%; text-align: left; padding: 10px 12px; border-radius: 12px; background: var(--surface); border: 1px solid var(--line-soft); color: var(--ink); font: inherit; cursor: pointer; }
+.fs-sl-n { font: 700 18px 'Barlow Condensed', sans-serif; color: var(--ink-faint); text-align: center; }
+.fs-sl-main { display: grid; min-width: 0; }
+.fs-sl-main b { font: 600 15px 'Barlow', system-ui, sans-serif; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fs-sl-main small { font-size: 12px; color: var(--ink-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.fs-sl-st { font: 600 12px 'Barlow', system-ui, sans-serif; color: var(--ink-faint); }
+.fs-sl-row.done { opacity: .7; }
+.fs-sl-row.done .fs-sl-st { color: var(--success); }
+.fs-sl-row.now { border-color: var(--accent); background: rgba(var(--accent-rgb), .09); }
+.fs-sl-row.now .fs-sl-n, .fs-sl-row.now .fs-sl-st { color: var(--accent); }
+.fs-sl-row.add { background: transparent; border-style: dashed; border-color: var(--line); }
+.fs-sl-row.add b { color: var(--ink-dim); }
+/* Auswahl der nächsten Übung (Vollbild-Blatt) */
+.fs-chooser-card { max-height: 92vh; overflow-y: auto; display: grid; gap: 12px; }
+.fs-chooser-tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.fs-chooser-tile { display: grid; gap: 2px; text-align: left; padding: 12px; border-radius: 14px; background: var(--surface-2); border: 1px solid var(--line-soft); color: var(--ink); font: inherit; cursor: pointer; min-width: 0; }
+.fs-chooser-tile b { font: 700 18px/1.1 'Barlow Condensed', sans-serif; }
+.fs-chooser-tile small { font-size: 12px; color: var(--ink-faint); }
+.fs-chooser-tile.open { border-color: rgba(var(--accent-rgb), .5); }
+.fs-chooser-tile.open small { color: var(--accent); }
+.fs-chooser-tile span { font-size: 12px; color: var(--ink-dim); font-variant-numeric: tabular-nums; }
+.fs-sl-intro { font-size: 13px; color: var(--ink-dim); margin: 0 0 10px; }
