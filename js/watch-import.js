@@ -435,3 +435,133 @@ async function checkSharedWatchFile() {
     await attachWatchFile(await res.blob());
   } catch (e) { /* kein Cache-Zugriff – egal */ }
 }
+
+/* ---------- Export: Training mit Sätzen als FIT-Datei für COROS (oder Garmin, Strava …) ----------
+   Baut aus der gespeicherten Uhr-Zusammenfassung (Puls alle hrStep s) und den Pincho-Sätzen eine neue
+   Krafttrainings-Datei: Pulskurve + je Satz Übung, Wiederholungen, Gewicht, Start und Dauer.
+   Sätze ohne Uhrzeit (vor Ende Oktober 2026) können nicht eingeordnet werden und fehlen. */
+const FIT_EX_CATEGORY = [ // [Muster auf Übungs-ID + Name, FIT exercise_category]
+  [/warm|aufw/, 31], [/kreuzheb|deadlift|rdl/, 8], [/hip.?thrust|hüftstoss|glute.?bridge|beckenheb/, 10],
+  [/kettlebell.?swing|\bswing/, 12], [/bank|bench/, 0], [/wade|calf/, 1], [/crunch/, 6], [/sit.?up/, 27],
+  [/beinbeug|leg.?curl/, 15], [/beinheb|leg.?raise|knee.?raise|knieheb/, 16], [/lunge|ausfallschritt|split.?squat/, 17],
+  [/plank|unterarmstütz/, 19], [/klimmzug|pull.?up|chin.?up/, 21], [/liegestütz|push.?up/, 22],
+  [/rudern|\brow/, 23], [/schulterdrück|shoulder.?press|overhead|military/, 24], [/seitheb|lateral.?raise/, 14],
+  [/butterfly|flye?s?\b|fliegend/, 9], [/shrug/, 26], [/trizep|tricep|dip/, 30], [/curl|bizep/, 7],
+  [/kniebeug|squat|beinpresse|leg.?press|beinstreck|leg.?ext/, 28], [/twist|halo|around|core|bauch|hollow|pallof/, 5],
+];
+function fitExerciseCategory(exerciseId) {
+  const s = (exerciseId + ' ' + exerciseName(exerciseId)).toLowerCase();
+  const hit = FIT_EX_CATEGORY.find(([re]) => re.test(s));
+  return hit ? hit[1] : 65534; // unknown
+}
+
+function fitCrc(bytes, crc = 0) {
+  const T = [0x0000, 0xCC01, 0xD801, 0x1400, 0xF001, 0x3C00, 0x2800, 0xE401, 0xA001, 0x6C00, 0x7800, 0xB401, 0x5000, 0x9C01, 0x8801, 0x4400];
+  for (const b of bytes) {
+    let t = T[crc & 0xF]; crc = (crc >> 4) & 0x0FFF; crc = crc ^ t ^ T[b & 0xF];
+    t = T[crc & 0xF]; crc = (crc >> 4) & 0x0FFF; crc = crc ^ t ^ T[(b >> 4) & 0xF];
+  }
+  return crc;
+}
+
+/* Kleiner FIT-Schreiber: jede Nachrichtenart bekommt einen eigenen lokalen Typ (0–15), Little Endian. */
+function fitWriter() {
+  const bytes = [];
+  const defs = {}; // global → { local, fields }
+  const TYPES = { u8: [1, 0x02], enum: [1, 0x00], u16: [2, 0x84], u32: [4, 0x86], u32z: [4, 0x8C] };
+  const put = (n, size) => { for (let i = 0; i < size; i++) bytes.push((n >>> (8 * i)) & 0xff); };
+  return {
+    msg(global, fields) { // fields: [[num, type, value], …]
+      const key = global + ':' + fields.map((f) => f[0] + f[1]).join(',');
+      let d = defs[key];
+      if (!d) {
+        d = defs[key] = { local: Object.keys(defs).length % 16 };
+        bytes.push(0x40 | d.local, 0, 0); put(global, 2); bytes.push(fields.length);
+        fields.forEach(([num, t]) => bytes.push(num, TYPES[t][0], TYPES[t][1]));
+      }
+      bytes.push(d.local);
+      fields.forEach(([, t, v]) => put(v == null ? (TYPES[t][0] === 1 ? 0xff : TYPES[t][0] === 2 ? 0xffff : 0xffffffff) : v, TYPES[t][0]));
+    },
+    finish() {
+      const header = [14, 0x20]; const h = []; const p = (n, s) => { for (let i = 0; i < s; i++) h.push((n >>> (8 * i)) & 0xff); };
+      p(2132, 2); p(bytes.length, 4); h.push(46, 70, 73, 84); // ".FIT"
+      const head = header.concat(h);
+      p(fitCrc(head), 2);
+      const all = header.concat(h, bytes);
+      const crc = fitCrc(all);
+      all.push(crc & 0xff, crc >> 8);
+      return new Uint8Array(all);
+    },
+  };
+}
+
+function buildTrainingFit(entry) {
+  const w = entry.watch || {};
+  const toFit = (ms) => Math.round((ms - FIT_EPOCH_MS) / 1000);
+  // Sätze mit Uhrzeit, chronologisch
+  const sets = [];
+  (entry.exercises || []).forEach((ex) => (Array.isArray(ex.sets) ? ex.sets : []).forEach((s) => {
+    if (!s.at) return;
+    const dur = Math.max(1, Math.round(Number(s.elapsedSec) || 0));
+    const isTime = setUnitSuffix(ex.exerciseId, s) === 's';
+    sets.push({ end: s.at, start: s.at - dur * 1000, dur, cat: fitExerciseCategory(ex.exerciseId),
+      reps: isTime ? null : Number(s.reps) || 0, weight: s.weight !== '' && s.weight != null ? Number(s.weight) : null });
+  }));
+  sets.sort((a, b) => a.start - b.start);
+  const hasHr = w.hr && w.hr.length && w.start;
+  if (!sets.length && !hasHr) throw new Error('Keine Sätze mit Uhrzeit und keine Uhr-Daten');
+  // Zeitraum = Uhr-Aufnahme und Sätze zusammen (Uhr und App werden selten gleichzeitig gestoppt)
+  const starts = [], ends = [];
+  if (hasHr) { starts.push(w.start); ends.push(w.start + w.durSec * 1000); }
+  if (sets.length) { starts.push(sets[0].start); ends.push(Math.max(...sets.map((s) => s.end))); }
+  const startMs = Math.min(...starts), endMs = Math.max(...ends);
+  const t0 = toFit(startMs), t1 = toFit(endMs), dur = Math.max(1, t1 - t0);
+  const f = fitWriter();
+  f.msg(0, [[0, 'enum', 4], [1, 'u16', 255], [2, 'u16', 1], [3, 'u32z', (t0 % 0xfffffffe) + 1], [4, 'u32', t0]]); // file_id: activity, development
+  f.msg(21, [[253, 'u32', t0], [0, 'enum', 0], [1, 'enum', 0]]); // timer start
+  // Pulskurve und Sätze zeitlich gemischt
+  const recs = hasHr ? w.hr.map((h, i) => [toFit(w.start) + i * (w.hrStep || 10), h]) : [];
+  let ri = 0, idx = 0, lastEnd = null;
+  const flushRecs = (until) => { while (ri < recs.length && recs[ri][0] <= until) { f.msg(20, [[253, 'u32', recs[ri][0]], [3, 'u8', Math.min(254, recs[ri][1])]]); ri++; } };
+  const setMsg = (ts, durS, type, s) => f.msg(225, [[254, 'u32', ts], [0, 'u32', durS * 1000], [3, 'u16', s ? s.reps : null],
+    [4, 'u16', s && s.weight != null ? Math.round(s.weight * 16) : null], [5, 'u8', type], [6, 'u32', ts - durS],
+    [7, 'u16', s ? s.cat : null], [8, 'u16', null], [9, 'u16', 0], [10, 'u16', idx++], [11, 'u16', null]]);
+  sets.forEach((s) => {
+    const a = toFit(s.start), b = toFit(s.end);
+    flushRecs(b);
+    if (lastEnd != null && a - lastEnd > 0) setMsg(a, a - lastEnd, 0, null); // Pause
+    setMsg(b, s.dur, 1, s);
+    lastEnd = b;
+  });
+  flushRecs(Infinity);
+  f.msg(21, [[253, 'u32', t1], [0, 'enum', 0], [1, 'enum', 4]]); // timer stop_all
+  const hrs = recs.map((r) => r[1]);
+  const avg = hrs.length ? Math.round(hrs.reduce((a, b) => a + b, 0) / hrs.length) : null;
+  const max = hrs.length ? Math.max(...hrs) : null;
+  const kcal = w.kcal != null ? w.kcal : null;
+  f.msg(19, [[253, 'u32', t1], [0, 'enum', 9], [1, 'enum', 1], [2, 'u32', t0], [7, 'u32', dur * 1000], [8, 'u32', dur * 1000],
+    [11, 'u16', kcal], [15, 'u8', avg], [16, 'u8', max], [25, 'enum', 10], [39, 'enum', 20]]); // lap
+  f.msg(18, [[253, 'u32', t1], [0, 'enum', 8], [1, 'enum', 1], [2, 'u32', t0], [5, 'enum', 10], [6, 'enum', 20],
+    [7, 'u32', dur * 1000], [8, 'u32', dur * 1000], [11, 'u16', kcal], [16, 'u8', avg], [17, 'u8', max], [25, 'u16', 0], [26, 'u16', 1]]); // session: Training / Krafttraining
+  const tzOff = -new Date(startMs).getTimezoneOffset() * 60;
+  f.msg(34, [[253, 'u32', t1], [0, 'u32', dur * 1000], [1, 'u16', 1], [2, 'enum', 0], [3, 'enum', 26], [4, 'enum', 1], [5, 'u32', t1 + tzOff]]);
+  return { bytes: f.finish(), sets: sets.length, start: startMs };
+}
+
+function exportTrainingFit(entry) {
+  let out;
+  try { out = buildTrainingFit(entry); } catch (err) { toast('Export nicht möglich: ' + err.message, 'err'); return; }
+  const d = new Date(out.start);
+  const name = `pincho-${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}-${pad2(d.getHours())}${pad2(d.getMinutes())}.fit`;
+  const file = new File([out.bytes], name, { type: 'application/octet-stream' });
+  const download = () => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(file); a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  };
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    navigator.share({ files: [file], title: name }).catch((e) => { if (e && e.name !== 'AbortError') download(); });
+  } else download();
+  toast(`FIT-Datei mit ${out.sets} Sätzen erstellt.`, 'ok');
+}
