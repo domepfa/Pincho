@@ -260,6 +260,8 @@ function stopFsWorkTimer() {
 function updateFsRestTimerUI() {
   const el = document.getElementById('fs-rest-timer');
   if (el) el.textContent = `PAUSE ${fmtMinSec(fsRestTimer.seconds)}`;
+  const er = document.getElementById('fs-entry-rest'); // Eingabe nach Satz beenden: Pause läuft schon
+  if (er) er.textContent = `Pause ${fmtMinSec(fsRestTimer.seconds)}`;
   const big = document.getElementById('fs-rest-big');
   if (big) {
     const target = fsRestTargetSec();
@@ -302,6 +304,11 @@ function startFsRestTimer() {
 // Ohne explizites Stoppen lief die Pausenuhr bisher im Hintergrund einfach
 // weiter (auch nach dem Speichern/Verlassen der Session) — piepste also
 // munter weiter, obwohl gar keine Pause mehr lief.
+// Startet nach diesem Satz eine Pause? Nein, solange im Supersatz noch eine Übung der Runde folgt
+function fsRestFollowsSet(builder) {
+  const mem = supersetMembers(builder.exercises, builder.activeIndex);
+  return !(mem.length > 1 && mem.some((j) => j > builder.activeIndex && !(logMode === 'execute' && fsExerciseDone(builder.exercises[j]))));
+}
 function stopFsRestTimer() {
   clearInterval(fsRestTimer.intervalId);
   fsRestTimer.intervalId = null;
@@ -461,12 +468,16 @@ function openFsChooser() {
   el.querySelectorAll('[data-choose]').forEach((t) => { t.onclick = () => fsPickExercise(t.dataset.choose); });
   const wireGrid = () => wireExercisePickerGrid('fs-exercise-grid', EXERCISE_LIBRARY, freestyleBuilder.pickerExerciseId, fsPickExercise, null, true,
     { dice: true, excludeIds: () => freestyleBuilder.exercises.filter((g) => g.sets && g.sets.length).map((g) => g.exerciseId) });
-  document.getElementById('fs-chooser-search').onclick = (e) => {
-    e.currentTarget.hidden = true;
+  // Suche: Vorschläge weg, Suchfeld gleich fokussieren (noch in derselben Geste, damit die Tastatur aufgeht)
+  const openSearch = () => {
+    document.getElementById('fs-chooser-search').hidden = true;
+    el.querySelector('.fs-chooser-tiles')?.remove();
     document.getElementById('fs-chooser-grid-wrap').hidden = false;
     wireGrid();
+    el.querySelector('#fs-exercise-grid .ex-search-input')?.focus();
   };
-  if (!sugs.length) wireGrid();
+  document.getElementById('fs-chooser-search').onclick = openSearch;
+  if (!sugs.length) openSearch();
 }
 // "+ Übung" (Leiste, Pause, Ruhemodus): im Freestyle die grosse Auswahl, im Plan zur Übungsliste
 function openFsPicker() {
@@ -925,7 +936,7 @@ function renderFsPanel() {
     // oder per Extra-Knopf umdeuten zu müssen. Sekunden sind eine Zeit,
     // keine Wiederholung.
     return `
-      <div class="fs-captured-duration mono">Dauer: ${fmtMinSec(fsCapturedElapsed)}</div>
+      <div class="fs-captured-duration mono">Dauer: ${fmtMinSec(fsCapturedElapsed)}${fsRestTimer.intervalId ? ` · <span class="fs-entry-rest" id="fs-entry-rest">Pause ${fmtMinSec(fsRestTimer.seconds)}</span>` : ''}</div>
       <div class="chip-row" id="fs-unit-toggle" style="margin-bottom:8px;">
         <button type="button" class="chip ${!isHold ? 'active' : ''}" data-unit="reps">Wdh.</button>
         <button type="button" class="chip ${isHold ? 'active' : ''}" data-unit="time">Zeit</button>
@@ -1066,6 +1077,8 @@ function renderFsPanel() {
     endSetBtn.onclick = () => {
       stopFsWorkTimer();
       fsCapturedElapsed = fsWorkTimer.seconds;
+      // Pause läuft ab "Satz beenden", die Werte trägt man währenddessen ein
+      if (fsRestFollowsSet(builder)) startFsRestTimer();
       fsPhase = 'entering';
       renderFsPanel();
       // Direkt in die Zahleneingabe springen, Ziffern-Tastatur gleich
@@ -1102,6 +1115,7 @@ function renderFsPanel() {
   const resumeSetBtn = document.getElementById('fs-resume-set');
   if (resumeSetBtn) {
     resumeSetBtn.onclick = () => {
+      stopFsRestTimer();
       fsPhase = 'working';
       resumeFsWorkTimer(fsCapturedElapsed);
       renderFsPanel();
@@ -1110,6 +1124,7 @@ function renderFsPanel() {
   const discardSetBtn = document.getElementById('fs-discard-set');
   if (discardSetBtn) {
     discardSetBtn.onclick = () => {
+      stopFsRestTimer();
       fsPhase = 'idle';
       renderFsPanel();
     };
@@ -1275,7 +1290,7 @@ function renderFsPanel() {
         fsRoundDone = mem.length > 1; // Runde komplett: nach der Pause wieder bei der ersten Übung
         fsRestHidden = false;
         fsPhase = 'resting';
-        startFsRestTimer();
+        if (!fsRestTimer.intervalId) startFsRestTimer(); // läuft meist schon seit Satz beenden
         renderFsPanel();
       }, 0);
     };
