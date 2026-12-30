@@ -758,7 +758,7 @@ function renderFsRestScreen(builder) {
       <button type="button" class="btn fs-rest-go" id="fs-rest-go">${primary.innerHTML}</button>
       <div class="fs-rest-actions">
         ${extra ? '<button type="button" class="btn ghost small" id="fs-rest-extra">+ Extra-Satz</button>' : ''}
-        <button type="button" class="btn ghost small" id="fs-rest-switch">Übung wechseln</button>
+        <button type="button" class="btn ghost fs-rest-switch" id="fs-rest-switch">Übung wechseln</button>
       </div>
     </div>`;
   if (isNew) el.querySelector('.fs-rest-card').style.animation = '';
@@ -868,8 +868,11 @@ function renderFsPanel() {
       </div>`;
     // Supersatz direkt in der Leiste: aktive Übung mit der vorherigen verbinden bzw. lösen (wie in der Karte)
     const gi = builder.activeIndex, prevG = builder.exercises[gi - 1];
-    const ssOk = logMode !== 'execute' && gi >= 1 && ![prevG, g].some((x) => x.exerciseId === 'warmup_general' || x.exerciseId === 'cooldown_general');
-    const ssOn = ssOk && g.superset && g.superset === prevG.superset;
+    const ssOn = gi >= 1 && !!g.superset && g.superset === prevG.superset;
+    // Gehört die vorherige Übung schon zu einem anderen Supersatz, würde die neue dort anhängen statt einen neuen
+    // zu beginnen: dann hier nicht anbieten (eine dritte Übung dazu geht bewusst über die Karte)
+    const prevInOther = gi >= 1 && !ssOn && supersetMembers(builder.exercises, gi - 1).length > 1;
+    const ssOk = logMode !== 'execute' && gi >= 1 && !prevInOther && ![prevG, g].some((x) => x.exerciseId === 'warmup_general' || x.exerciseId === 'cooldown_general');
     const ssChip = ssOk ? `<button type="button" class="fs-dock-ss ${ssOn ? 'on' : ''}" data-fs-ss="${gi}" title="${ssOn ? 'Supersatz lösen' : `Supersatz mit ${esc(exerciseName(prevG.exerciseId))}`}">${ssOn ? '✓ ' : '＋ '}Supersatz</button>` : '';
     // "letztes Mal" für den nächsten Satz gross und farbig (auch in der Pause, ggf. für die nächste Übung)
     const refBox = (gx) => {
@@ -979,7 +982,10 @@ function renderFsPanel() {
     // kein Supersatz mit Warm-up oder Cooldown
     if ([prev, cur].some((g) => g.exerciseId === 'warmup_general' || g.exerciseId === 'cooldown_general')) return '';
     const linked = cur.superset && cur.superset === prev.superset;
-    return `<button type="button" class="ss-link ${linked ? 'linked' : ''}" data-fs-ss="${gi}">${linked ? `Supersatz mit ${esc(exerciseName(prev.exerciseId))} lösen` : `＋ Supersatz mit ${esc(exerciseName(prev.exerciseId))}`}</button>`;
+    const joins = !linked && supersetMembers(builder.exercises, gi - 1).length > 1; // vorherige ist schon in einem Supersatz
+    const label = linked ? `Supersatz mit ${esc(exerciseName(prev.exerciseId))} lösen`
+      : joins ? `＋ Zum Supersatz von ${esc(exerciseName(prev.exerciseId))} dazunehmen` : `＋ Supersatz mit ${esc(exerciseName(prev.exerciseId))}`;
+    return `<button type="button" class="ss-link ${linked ? 'linked' : ''}" data-fs-ss="${gi}">${label}</button>`;
   };
   // Schon eingetippte Werte (Gewicht/Wdh.) über das Neu-Zeichnen retten —
   // z. B. ✎ Maschineneinstellungen zeichnet die Karte neu, und die Felder

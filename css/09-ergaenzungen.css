@@ -340,3 +340,6 @@ body.training-locked .log-history-sec { display: none; }
 .fs-dock-ssrow { display: flex; justify-content: flex-end; margin: -4px 0 8px; }
 .fs-dock-ss { flex-shrink: 0; padding: 6px 14px; border-radius: 12px; border: 1px dashed var(--line); background: transparent; color: var(--ink-dim); font: 700 15px 'Barlow Condensed', sans-serif; letter-spacing: .03em; cursor: pointer; }
 .fs-dock-ss.on { border-style: solid; border-color: var(--accent); color: var(--accent); background: rgba(var(--accent-rgb), .1); }
+/* Pause: "Übung wechseln" gross, über die ganze Breite */
+.fs-rest-actions { flex-wrap: wrap; width: 100%; }
+.fs-rest-switch { flex: 1 1 100%; padding: 14px; font-size: 20px; }
