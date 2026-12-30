@@ -334,3 +334,9 @@ body.training-locked .log-history-sec { display: none; }
 /* Übungsauswahl oben statt unten verankert: Suchfeld und Treffer bleiben über der Tastatur */
 #fs-chooser { align-items: flex-start; }
 #fs-chooser .fs-chooser-card { margin-top: env(safe-area-inset-top, 0px); border-radius: 0 0 18px 18px; max-height: 100dvh; }
+/* Leiste: Supersatz-Knopf neben der Pause bzw. über "letztes Mal" */
+.fs-dock-restrow { display: flex; gap: 8px; align-items: stretch; margin-bottom: 10px; }
+#fs-dock .fs-dock-restrow .fs-rest-timer { flex: 1; margin-bottom: 0; }
+.fs-dock-ssrow { display: flex; justify-content: flex-end; margin: -4px 0 8px; }
+.fs-dock-ss { flex-shrink: 0; padding: 6px 14px; border-radius: 12px; border: 1px dashed var(--line); background: transparent; color: var(--ink-dim); font: 700 15px 'Barlow Condensed', sans-serif; letter-spacing: .03em; cursor: pointer; }
+.fs-dock-ss.on { border-style: solid; border-color: var(--accent); color: var(--accent); background: rgba(var(--accent-rgb), .1); }

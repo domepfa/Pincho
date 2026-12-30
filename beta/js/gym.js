@@ -866,6 +866,11 @@ function renderFsPanel() {
         ${builder.sessionStartedAt ? `<span class="fs-session-clock" id="fs-session-clock" title="Trainingszeit gesamt">${uiIcon('clock')}<span id="fs-session-clock-t">${fmtSessionClock(builder.sessionStartedAt)}</span></span>` : ''}
         ${logMode === 'freestyle' ? `<button type="button" class="btn ghost small" id="fs-dock-add">+ Übung</button><button type="button" class="btn small fs-dock-finish" id="fs-dock-finish">✓ Beenden</button>` : ''}
       </div>`;
+    // Supersatz direkt in der Leiste: aktive Übung mit der vorherigen verbinden bzw. lösen (wie in der Karte)
+    const gi = builder.activeIndex, prevG = builder.exercises[gi - 1];
+    const ssOk = logMode !== 'execute' && gi >= 1 && ![prevG, g].some((x) => x.exerciseId === 'warmup_general' || x.exerciseId === 'cooldown_general');
+    const ssOn = ssOk && g.superset && g.superset === prevG.superset;
+    const ssChip = ssOk ? `<button type="button" class="fs-dock-ss ${ssOn ? 'on' : ''}" data-fs-ss="${gi}" title="${ssOn ? 'Supersatz lösen' : `Supersatz mit ${esc(exerciseName(prevG.exerciseId))}`}">${ssOn ? '✓ ' : '＋ '}Supersatz</button>` : '';
     // "letztes Mal" für den nächsten Satz gross und farbig (auch in der Pause, ggf. für die nächste Übung)
     const refBox = (gx) => {
       const goal = fsSetGoal(gx);
@@ -876,6 +881,7 @@ function renderFsPanel() {
     };
     if (fsPhase === 'idle') {
       return `${head}
+        ${ssChip ? `<div class="fs-dock-ssrow">${ssChip}</div>` : ''}
         ${refBox(g)}
         <button type="button" class="btn fs-dock-btn" id="fs-start-set">▶ Satz starten</button>`;
     }
@@ -895,7 +901,8 @@ function renderFsPanel() {
     // eine andere gemacht) hier eine bereits erledigte Übung nochmal
     // vorschlagen statt eine wirklich offene.
     const nextUnfinishedIdx = isExecute ? findNextUnfinishedExerciseIndex(builder, builder.activeIndex) : null;
-    const restHtml = `<div class="fs-rest-timer mono" id="fs-rest-timer">PAUSE ${fmtMinSec(fsRestTimer.seconds)}</div>`;
+    const restTimer = `<div class="fs-rest-timer mono" id="fs-rest-timer">PAUSE ${fmtMinSec(fsRestTimer.seconds)}</div>`;
+    const restHtml = ssChip ? `<div class="fs-dock-restrow">${ssChip}${restTimer}</div>` : restTimer;
     const roundStart = fsRoundStart(builder);
     if (roundStart != null) {
       return `${head}${restHtml}${refBox(builder.exercises[roundStart])}
@@ -972,7 +979,7 @@ function renderFsPanel() {
     // kein Supersatz mit Warm-up oder Cooldown
     if ([prev, cur].some((g) => g.exerciseId === 'warmup_general' || g.exerciseId === 'cooldown_general')) return '';
     const linked = cur.superset && cur.superset === prev.superset;
-    return `<button type="button" class="ss-link ${linked ? 'linked' : ''}" data-fs-ss="${gi}">${linked ? 'Supersatz lösen' : `＋ Mit ${esc(exerciseName(prev.exerciseId))} als Supersatz verbinden`}</button>`;
+    return `<button type="button" class="ss-link ${linked ? 'linked' : ''}" data-fs-ss="${gi}">${linked ? `Supersatz mit ${esc(exerciseName(prev.exerciseId))} lösen` : `＋ Supersatz mit ${esc(exerciseName(prev.exerciseId))}`}</button>`;
   };
   // Schon eingetippte Werte (Gewicht/Wdh.) über das Neu-Zeichnen retten —
   // z. B. ✎ Maschineneinstellungen zeichnet die Karte neu, und die Felder
@@ -1176,7 +1183,7 @@ function renderFsPanel() {
       activateFsGroup(builder, idx);
     };
   });
-  holder.querySelectorAll('[data-fs-ss]').forEach((btn) => {
+  document.querySelectorAll('#fs-panel [data-fs-ss], #fs-dock [data-fs-ss]').forEach((btn) => {
     btn.onclick = () => {
       const gi = Number(btn.dataset.fsSs), L = builder.exercises;
       if (L[gi].superset && L[gi].superset === L[gi - 1].superset) supersetUnlink(L, gi - 1, gi); else supersetLink(L, gi - 1, gi);
