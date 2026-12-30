@@ -329,3 +329,8 @@ body.training-locked .log-history-sec { display: none; }
 .fs-chooser-tile span { font-size: 12px; color: var(--ink-dim); font-variant-numeric: tabular-nums; }
 .fs-sl-intro { font-size: 13px; color: var(--ink-dim); margin: 0 0 10px; }
 .fs-entry-rest { color: var(--accent2, #ff6b47); font-weight: 700; }
+/* Suche: Würfeln weg, damit die Treffer direkt unter dem Feld stehen */
+.ex-searching .ex-dice-row, .ex-searching #ex-dice-result { display: none; }
+/* Übungsauswahl oben statt unten verankert: Suchfeld und Treffer bleiben über der Tastatur */
+#fs-chooser { align-items: flex-start; }
+#fs-chooser .fs-chooser-card { margin-top: env(safe-area-inset-top, 0px); border-radius: 0 0 18px 18px; max-height: 100dvh; }

@@ -517,32 +517,42 @@ function buildTrainingFit(entry) {
   const startMs = Math.min(...starts), endMs = Math.max(...ends);
   const t0 = toFit(startMs), t1 = toFit(endMs), dur = Math.max(1, t1 - t0);
   const f = fitWriter();
-  f.msg(0, [[0, 'enum', 4], [1, 'u16', 255], [2, 'u16', 1], [3, 'u32z', (t0 % 0xfffffffe) + 1], [4, 'u32', t0]]); // file_id: activity, development
+  // Hersteller/Gerät wie eine COROS-Uhr (294/824): so übernimmt COROS die Sätze samt Reps und Gewicht (getestet 12/2026)
+  f.msg(0, [[0, 'enum', 4], [1, 'u16', 294], [2, 'u16', 824], [4, 'u32', t0]]);
   f.msg(21, [[253, 'u32', t0], [0, 'enum', 0], [1, 'enum', 0]]); // timer start
-  // Pulskurve und Sätze zeitlich gemischt
   const recs = hasHr ? w.hr.map((h, i) => [toFit(w.start) + i * (w.hrStep || 10), h]) : [];
-  let ri = 0, idx = 0, lastEnd = null;
+  const hrIn = (a, b) => {
+    const hs = recs.filter((r) => r[0] >= a && r[0] <= b).map((r) => r[1]);
+    return hs.length ? [Math.round(hs.reduce((x, y) => x + y, 0) / hs.length), Math.max(...hs)] : [null, null];
+  };
+  let ri = 0, idx = 0, lapIdx = 0, lastEnd = null, totalReps = 0;
   const flushRecs = (until) => { while (ri < recs.length && recs[ri][0] <= until) { f.msg(20, [[253, 'u32', recs[ri][0]], [3, 'u8', Math.min(254, recs[ri][1])]]); ri++; } };
-  const setMsg = (ts, durS, type, s) => f.msg(225, [[254, 'u32', ts], [0, 'u32', durS * 1000], [3, 'u16', s ? s.reps : null],
-    [4, 'u16', s && s.weight != null ? Math.round(s.weight * 16) : null], [5, 'u8', type], [6, 'u32', ts - durS],
-    [7, 'u16', s ? s.cat : null], [8, 'u16', null], [9, 'u16', 0], [10, 'u16', idx++], [11, 'u16', null]]);
+  // COROS liest die Sätze aus den Runden: je Satz (und je Pause) ein set + eine Runde mit Wiederholungen
+  const setAndLap = (end, durS, type, s) => {
+    const reps = s && s.reps != null ? s.reps : null;
+    f.msg(225, [[254, 'u32', end], [0, 'u32', durS * 1000], [3, 'u16', reps], [4, 'u16', s && s.weight != null ? Math.round(s.weight * 16) : null],
+      [5, 'u8', type], [6, 'u32', end - durS], [7, 'u16', s ? s.cat : null], [10, 'u16', idx++]]);
+    const [avg, max] = hrIn(end - durS, end);
+    f.msg(19, [[253, 'u32', end], [254, 'u16', lapIdx++], [0, 'enum', 9], [1, 'enum', 1], [2, 'u32', end - durS], [7, 'u32', durS * 1000],
+      [8, 'u32', durS * 1000], [10, 'u32', type ? reps || 0 : 0], [15, 'u8', avg], [16, 'u8', max], [25, 'enum', 10], [39, 'enum', 20], [24, 'enum', 0]]);
+    if (type) totalReps += reps || 0;
+  };
   sets.forEach((s) => {
     const a = toFit(s.start), b = toFit(s.end);
     flushRecs(b);
-    if (lastEnd != null && a - lastEnd > 0) setMsg(a, a - lastEnd, 0, null); // Pause
-    setMsg(b, s.dur, 1, s);
+    if (lastEnd != null && a - lastEnd > 0) setAndLap(a, a - lastEnd, 0, null); // Pause
+    setAndLap(b, s.dur, 1, s);
     lastEnd = b;
   });
   flushRecs(Infinity);
   f.msg(21, [[253, 'u32', t1], [0, 'enum', 0], [1, 'enum', 4]]); // timer stop_all
-  const hrs = recs.map((r) => r[1]);
-  const avg = hrs.length ? Math.round(hrs.reduce((a, b) => a + b, 0) / hrs.length) : null;
-  const max = hrs.length ? Math.max(...hrs) : null;
+  const [avg, max] = hrIn(t0, t1);
   const kcal = w.kcal != null ? w.kcal : null;
-  f.msg(19, [[253, 'u32', t1], [0, 'enum', 9], [1, 'enum', 1], [2, 'u32', t0], [7, 'u32', dur * 1000], [8, 'u32', dur * 1000],
-    [11, 'u16', kcal], [15, 'u8', avg], [16, 'u8', max], [25, 'enum', 10], [39, 'enum', 20]]); // lap
+  if (!lapIdx) f.msg(19, [[253, 'u32', t1], [254, 'u16', lapIdx++], [0, 'enum', 9], [1, 'enum', 1], [2, 'u32', t0], [7, 'u32', dur * 1000],
+    [8, 'u32', dur * 1000], [10, 'u32', 0], [15, 'u8', avg], [16, 'u8', max], [25, 'enum', 10], [39, 'enum', 20], [24, 'enum', 0]]);
   f.msg(18, [[253, 'u32', t1], [0, 'enum', 8], [1, 'enum', 1], [2, 'u32', t0], [5, 'enum', 10], [6, 'enum', 20],
-    [7, 'u32', dur * 1000], [8, 'u32', dur * 1000], [11, 'u16', kcal], [16, 'u8', avg], [17, 'u8', max], [25, 'u16', 0], [26, 'u16', 1]]); // session: Training / Krafttraining
+    [7, 'u32', dur * 1000], [8, 'u32', dur * 1000], [10, 'u32', totalReps], [11, 'u16', kcal], [16, 'u8', avg], [17, 'u8', max],
+    [25, 'u16', 0], [26, 'u16', lapIdx]]); // session: Training / Krafttraining
   const tzOff = -new Date(startMs).getTimezoneOffset() * 60;
   f.msg(34, [[253, 'u32', t1], [0, 'u32', dur * 1000], [1, 'u16', 1], [2, 'enum', 0], [3, 'enum', 26], [4, 'enum', 1], [5, 'u32', t1 + tzOff]]);
   return { bytes: f.finish(), sets: sets.length, start: startMs };
