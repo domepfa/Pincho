@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pincho · COROS-Test</title>
+<style>
+ body{font:15px/1.4 system-ui,sans-serif;background:#0b0f14;color:#e8eef4;margin:0;padding:20px;max-width:640px}
+ h1{font-size:20px} button{display:block;width:100%;margin:10px 0;padding:14px;border:0;border-radius:12px;background:#4fb6ee;color:#0b0f14;font-weight:700;font-size:16px}
+ pre{white-space:pre-wrap;word-break:break-all;background:#151c24;padding:12px;border-radius:10px;font-size:12px}
+ .ok{color:#4caf6e}.err{color:#ff5a4a}
+</style></head><body>
+<h1>COROS-Verbindung testen</h1>
+<p>Testet, ob Pincho direkt aus dem Browser mit COROS reden kann. Es wird nichts hochgeladen oder verändert.</p>
+<button id="b1">1 · Verbindungstest (ohne Anmeldung)</button>
+<button id="b2">2 · Mit COROS anmelden und Werkzeuge auflisten</button>
+<pre id="out"></pre>
+<script>
+/* Testseite für die COROS-MCP-Anbindung (OAuth 2.0 mit PKCE, dynamische Registrierung). Nicht in der App verlinkt. */
+const MCP = 'https://mcp.coros.com/mcp';
+const KEY = 'pincho-coros-test';
+const out = document.getElementById('out');
+const log = (msg, cls) => { const s = document.createElement('div'); if (cls) s.className = cls; s.textContent = msg; out.appendChild(s); };
+const redirectUri = location.origin + location.pathname;
+const b64url = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+
+async function discover() {
+  const pr = await (await fetch('https://mcp.coros.com/.well-known/oauth-protected-resource')).json();
+  const as = await (await fetch(pr.authorization_servers[0] + '/.well-known/oauth-authorization-server')).json();
+  return { pr, as };
+}
+async function step(name, fn) {
+  try { const r = await fn(); log('✓ ' + name + (r ? ': ' + r : ''), 'ok'); return true; }
+  catch (e) { log('✗ ' + name + ': ' + (e.message || e) + ' (meist: Browser blockiert, CORS)', 'err'); return false; }
+}
+
+document.getElementById('b1').onclick = async () => {
+  out.textContent = '';
+  let d;
+  await step('Server-Infos lesen', async () => { d = await discover(); return d.as.issuer; });
+  if (!d) return;
+  await step('App registrieren', async () => {
+    const r = await fetch(d.as.registration_endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ client_name: 'Pincho (Test)', redirect_uris: [redirectUri], grant_types: ['authorization_code', 'refresh_token'],
+        response_types: ['code'], token_endpoint_auth_method: 'none', scope: 'openid mcp.tools offline_access' }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error('HTTP ' + r.status + ' ' + JSON.stringify(j));
+    sessionStorage.setItem(KEY + '-client', JSON.stringify(j));
+    return 'client_id ' + String(j.client_id).slice(0, 12) + '…';
+  });
+  await step('Token-Adresse erreichbar', async () => {
+    const r = await fetch(d.as.token_endpoint, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'grant_type=refresh_token&refresh_token=x&client_id=x' });
+    return 'HTTP ' + r.status + ' (Fehler hier ist normal, wichtig ist, dass eine Antwort kommt)';
+  });
+  await step('MCP-Adresse erreichbar', async () => {
+    const r = await fetch(MCP, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'pincho', version: '0' } } }) });
+    return 'HTTP ' + r.status + ' (401 = erwartet ohne Anmeldung)';
+  });
+};
+
+document.getElementById('b2').onclick = async () => {
+  out.textContent = '';
+  try {
+    const { pr, as } = await discover();
+    let client = JSON.parse(sessionStorage.getItem(KEY + '-client') || 'null');
+    if (!client) {
+      const r = await fetch(as.registration_endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ client_name: 'Pincho (Test)', redirect_uris: [redirectUri], grant_types: ['authorization_code', 'refresh_token'],
+          response_types: ['code'], token_endpoint_auth_method: 'none', scope: 'openid mcp.tools offline_access' }) });
+      client = await r.json();
+      if (!r.ok) throw new Error('Registrierung: HTTP ' + r.status);
+      sessionStorage.setItem(KEY + '-client', JSON.stringify(client));
+    }
+    const verifier = b64url(crypto.getRandomValues(new Uint8Array(32)));
+    const challenge = b64url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)));
+    const st = b64url(crypto.getRandomValues(new Uint8Array(16)));
+    sessionStorage.setItem(KEY + '-pkce', JSON.stringify({ verifier, st }));
+    const u = new URL(as.authorization_endpoint);
+    Object.entries({ response_type: 'code', client_id: client.client_id, redirect_uri: redirectUri, scope: 'openid mcp.tools offline_access',
+      state: st, code_challenge: challenge, code_challenge_method: 'S256', resource: pr.resource }).forEach(([k, v]) => u.searchParams.set(k, v));
+    location.href = u.href;
+  } catch (e) { log('✗ ' + e.message, 'err'); }
+};
+
+// Rückkehr von der COROS-Anmeldung
+(async () => {
+  const q = new URLSearchParams(location.search);
+  if (!q.get('code') && !q.get('error')) return;
+  history.replaceState(null, '', redirectUri);
+  if (q.get('error')) { log('✗ Anmeldung: ' + q.get('error') + ' ' + (q.get('error_description') || ''), 'err'); return; }
+  const pk = JSON.parse(sessionStorage.getItem(KEY + '-pkce') || '{}');
+  const client = JSON.parse(sessionStorage.getItem(KEY + '-client') || '{}');
+  if (q.get('state') !== pk.st) { log('✗ state passt nicht', 'err'); return; }
+  try {
+    const { pr, as } = await discover();
+    const r = await fetch(as.token_endpoint, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ grant_type: 'authorization_code', code: q.get('code'), redirect_uri: redirectUri, client_id: client.client_id,
+        code_verifier: pk.verifier, resource: pr.resource }) });
+    const tok = await r.json();
+    if (!r.ok) throw new Error('Token: HTTP ' + r.status + ' ' + JSON.stringify(tok));
+    log('✓ Angemeldet' + (tok.refresh_token ? ' (mit Refresh-Token)' : ' (ohne Refresh-Token)'), 'ok');
+    const call = async (body, sid) => {
+      const h = { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', Authorization: 'Bearer ' + tok.access_token };
+      if (sid) h['Mcp-Session-Id'] = sid;
+      const res = await fetch(MCP, { method: 'POST', headers: h, body: JSON.stringify(body) });
+      const txt = await res.text();
+      const m = txt.match(/^data: (.*)$/m);
+      return { res, json: txt ? JSON.parse(m ? m[1] : txt) : null };
+    };
+    const init = await call({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'pincho', version: '0' } } });
+    const sid = init.res.headers.get('Mcp-Session-Id');
+    log('✓ MCP verbunden: ' + ((init.json.result && init.json.result.serverInfo && init.json.result.serverInfo.name) || '?') + (sid ? ' · Sitzung ok' : ' · keine Sitzungs-ID lesbar'), 'ok');
+    await call({ jsonrpc: '2.0', method: 'notifications/initialized' }, sid).catch(() => {});
+    const tools = await call({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, sid);
+    const names = ((tools.json.result && tools.json.result.tools) || []).map((t) => t.name);
+    log('✓ ' + names.length + ' Werkzeuge', 'ok');
+    log(names.includes('uploadActivityFile') ? '✓ FIT-Upload verfügbar (uploadActivityFile)' : '✗ Kein FIT-Upload in der Liste', names.includes('uploadActivityFile') ? 'ok' : 'err');
+    log(names.join(', '));
+  } catch (e) { log('✗ ' + e.message + ' (meist: Browser blockiert, CORS)', 'err'); }
+})();
+</script>
+</body></html>
