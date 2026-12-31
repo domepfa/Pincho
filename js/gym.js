@@ -454,13 +454,13 @@ function openFsChooser() {
   el.innerHTML = `
     <div class="info-sheet-card fs-chooser-card">
       <div class="fs-finish-head"><h3>${first ? 'Womit startest du?' : 'Was machst du als Nächstes?'}</h3><button type="button" class="info-sheet-close" id="fs-chooser-close" aria-label="Schliessen">✕</button></div>
+      <div id="fs-chooser-grid-wrap"><div id="fs-exercise-grid"></div></div>
       ${sugs.length ? `<div class="fs-chooser-tiles">${sugs.map((x) => {
         const last = lastValueForExercise(x.id);
         const lastTxt = last && last.reps !== '' && last.reps != null ? fsFmtSet(last, setUnitSuffix(x.id, last) === 's') : '';
         return `<button type="button" class="fs-chooser-tile ${x.open ? 'open' : ''}" data-choose="${esc(x.id)}"><b>${esc(exerciseName(x.id))}</b><small>${esc(x.reason)}</small>${lastTxt ? `<span>letztes Mal ${esc(lastTxt)}</span>` : ''}</button>`;
       }).join('')}</div>` : ''}
-      <button type="button" class="btn ghost" id="fs-chooser-search" ${sugs.length ? '' : 'hidden'}>Andere Übung suchen</button>
-      <div id="fs-chooser-grid-wrap" ${sugs.length ? 'hidden' : ''}><div id="fs-exercise-grid"></div></div>
+      <button type="button" class="btn ghost" id="fs-chooser-search" ${sugs.length ? '' : 'hidden'}>Nach Muskel wählen</button>
     </div>`;
   document.body.appendChild(el);
   el.addEventListener('click', (e) => { if (e.target === el) closeFsPicker(); });
@@ -468,16 +468,17 @@ function openFsChooser() {
   el.querySelectorAll('[data-choose]').forEach((t) => { t.onclick = () => fsPickExercise(t.dataset.choose); });
   const wireGrid = () => wireExercisePickerGrid('fs-exercise-grid', EXERCISE_LIBRARY, freestyleBuilder.pickerExerciseId, fsPickExercise, null, true,
     { dice: true, excludeIds: () => freestyleBuilder.exercises.filter((g) => g.sets && g.sets.length).map((g) => g.exerciseId) });
-  // Suche: Vorschläge weg, Suchfeld gleich fokussieren (noch in derselben Geste, damit die Tastatur aufgeht)
-  const openSearch = () => {
+  // Suchfeld steht immer oben (compact: nur das Feld, Treffer erst beim Tippen, die Vorschläge verschwinden dann
+  // per CSS). "Nach Muskel wählen" zeigt die ganze Auswahl mit Körperkarte.
+  wireGrid();
+  const openFull = () => {
+    el.classList.remove('compact');
     document.getElementById('fs-chooser-search').hidden = true;
     el.querySelector('.fs-chooser-tiles')?.remove();
-    document.getElementById('fs-chooser-grid-wrap').hidden = false;
-    wireGrid();
-    el.querySelector('#fs-exercise-grid .ex-search-input')?.focus();
   };
-  document.getElementById('fs-chooser-search').onclick = openSearch;
-  if (!sugs.length) openSearch();
+  document.getElementById('fs-chooser-search').onclick = openFull;
+  if (sugs.length) el.classList.add('compact');
+  else { openFull(); el.querySelector('#fs-exercise-grid .ex-search-input')?.focus(); }
 }
 // "+ Übung" (Leiste, Pause, Ruhemodus): im Freestyle die grosse Auswahl, im Plan zur Übungsliste
 function openFsPicker() {

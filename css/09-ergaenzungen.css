@@ -343,3 +343,8 @@ body.training-locked .log-history-sec { display: none; }
 /* Pause: "Übung wechseln" gross, über die ganze Breite */
 .fs-rest-actions { flex-wrap: wrap; width: 100%; }
 .fs-rest-switch { flex: 1 1 100%; padding: 14px; font-size: 20px; }
+/* Übungsauswahl mit Vorschlägen: oben nur das Suchfeld; Treffer erst beim Suchen, dann ohne Vorschläge */
+#fs-chooser.compact #fs-exercise-grid > :not(.ex-search) { display: none; }
+#fs-chooser.compact #fs-exercise-grid.ex-searching > .ex-pick-list { display: block; }
+#fs-chooser.compact:has(#fs-exercise-grid.ex-searching) .fs-chooser-tiles,
+#fs-chooser.compact:has(#fs-exercise-grid.ex-searching) #fs-chooser-search { display: none; }
